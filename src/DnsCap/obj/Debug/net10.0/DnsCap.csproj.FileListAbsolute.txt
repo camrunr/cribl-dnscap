@@ -1,0 +1,12 @@
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/bin/Debug/net10.0/DnsCap.deps.json
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/bin/Debug/net10.0/DnsCap.dll
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/bin/Debug/net10.0/DnsCap.pdb
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/obj/Debug/net10.0/DnsCap.GeneratedMSBuildEditorConfig.editorconfig
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/obj/Debug/net10.0/DnsCap.AssemblyInfoInputs.cache
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/obj/Debug/net10.0/DnsCap.AssemblyInfo.cs
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/obj/Debug/net10.0/DnsCap.csproj.CoreCompileInputs.cache
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/obj/Debug/net10.0/DnsCap.dll
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/obj/Debug/net10.0/refint/DnsCap.dll
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/obj/Debug/net10.0/DnsCap.pdb
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/obj/Debug/net10.0/ref/DnsCap.dll
+/Users/jon/Documents/bot_scratch/cribl-dnscap/src/DnsCap/obj/Debug/net10.0/DnsCap.csproj.AssemblyReference.cache

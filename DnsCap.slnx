@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DnsCap.Service/DnsCap.Service.csproj" />
+    <Project Path="src/DnsCap/DnsCap.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DnsCap.Tests/DnsCap.Tests.csproj" />
+  </Folder>
+</Solution>

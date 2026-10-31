@@ -1,0 +1,48 @@
+using DnsCap;
+
+namespace DnsCap.Service;
+
+public sealed record CollectorOptions(
+    string TSharkPath, string CaptureInterface, string ServerIp, string QueuePath,
+    long QueueMaxBytes, string SensorId, string? ReplayPath,
+    string? CriblUrl, string? CriblToken, string? AggregationMode)
+{
+    public static CollectorOptions FromEnvironment() => FromValues(Environment.GetEnvironmentVariable);
+
+    public static CollectorOptions FromValues(Func<string, string?> getVariable)
+    {
+        string? Get(string key) => getVariable("DNSCAP_" + key);
+        var configPath = Get("CONFIG_PATH") ?? (OperatingSystem.IsWindows() ? @"C:\dnscap.txt" : null);
+        var file = configPath is not null && File.Exists(configPath) ? CollectorConfigFile.Read(configPath) : null;
+        var quotaText = Get("QUEUE_MAX_BYTES");
+        if (quotaText is not null && (!long.TryParse(quotaText, out var parsedQuota) || parsedQuota <= 0))
+            throw new ArgumentException("DNSCAP_QUEUE_MAX_BYTES must be a positive integer");
+        return new CollectorOptions(
+            Get("TSHARK_PATH") ?? (OperatingSystem.IsWindows() ? @"C:\Program Files\Wireshark\tshark.exe" : "tshark"),
+            Get("INTERFACE") ?? "",
+            Get("SERVER_IP") ?? "",
+            Get("QUEUE_PATH") ?? Path.Combine(AppContext.BaseDirectory, "dnscap.db"),
+            quotaText is null ? 100_000_000 : long.Parse(quotaText),
+            Get("SENSOR_ID") ?? Environment.MachineName,
+            Get("REPLAY_PATH"), Get("CRIBL_URL") ?? file?.Url, Get("CRIBL_TOKEN") ?? file?.Token, Get("AGGREGATION_MODE"));
+    }
+
+    public void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(ServerIp) || !System.Net.IPAddress.TryParse(ServerIp, out _))
+            throw new ArgumentException("DNSCAP_SERVER_IP must be a valid IP address");
+        if (string.IsNullOrWhiteSpace(CaptureInterface) && ReplayPath is null)
+            throw new ArgumentException("DNSCAP_INTERFACE must be an explicit capture interface");
+        if (QueueMaxBytes <= 0) throw new ArgumentOutOfRangeException(nameof(QueueMaxBytes));
+        if (string.IsNullOrWhiteSpace(QueuePath)) throw new ArgumentException("Queue path required");
+        if (CriblUrl is null || CriblToken is null)
+        {
+            if (ReplayPath is null) throw new ArgumentException("Live capture requires DNSCAP_CRIBL_URL and DNSCAP_CRIBL_TOKEN");
+            if (CriblUrl is not null || CriblToken is not null)
+                throw new ArgumentException("Both Cribl URL and token are required");
+        }
+        else _ = DeliverySettings.FromValues(CriblUrl, CriblToken);
+        if (AggregationMode is not null && AggregationMode != "raw")
+            throw new ArgumentException("Only raw mode is supported until aggregate windows are durable");
+    }
+}
