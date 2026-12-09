@@ -1,0 +1,29 @@
+[Unit]
+Description=Cribl DNS Capture
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+User=dnscap
+Group=dnscap
+Environment=DNSCAP_CONFIG_PATH=/etc/dnscap/collector.conf
+Environment=DNSCAP_QUEUE_PATH=/var/lib/dnscap/events.db
+ExecStart=/opt/dnscap/DnsCap.Service
+StateDirectory=dnscap
+StateDirectoryMode=0700
+ReadOnlyPaths=/etc/dnscap
+Restart=on-failure
+RestartSec=5s
+KillMode=control-group
+TimeoutStopSec=30s
+NoNewPrivileges=true
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

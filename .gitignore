@@ -5,3 +5,8 @@
 node_modules/
 .venv/
 __pycache__/
+**/bin/
+**/obj/
+**/TestResults/
+*.user
+*.suo

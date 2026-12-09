@@ -6,6 +6,9 @@ namespace DnsCap.Service;
 
 public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, HttpClient? httpClient = null) : BackgroundService
 {
+    private long _droppedMappingErrors;
+    private long _droppedQueueFull;
+
     public static async Task<long> InspectQueueAsync(CollectorOptions options)
     {
         await using var queue = new EventQueue(options.QueuePath, options.QueueMaxBytes);
@@ -13,6 +16,8 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
     }
 
     public bool ReplayCompleted { get; private set; }
+    public long DroppedMappingCount => Volatile.Read(ref _droppedMappingErrors);
+    public long DroppedQueueFullCount => Volatile.Read(ref _droppedQueueFull);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -49,6 +54,7 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
             while (!stoppingToken.IsCancellationRequested)
             {
                 var session = Guid.NewGuid().ToString("N");
+                var startedAt = DateTimeOffset.UtcNow;
                 using var process = new Process
                 {
                     StartInfo = new ProcessStartInfo(options.TSharkPath)
@@ -69,12 +75,29 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
                     await process.WaitForExitAsync(stoppingToken);
                     logger.LogWarning("TShark exited with code {Code}; restarting", process.ExitCode);
                 }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError("Capture supervisor error ({Type}): {Message}; restarting", ex.GetType().Name, ex.Message);
+                }
                 finally
                 {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync(CancellationToken.None);
-                    try { await stderr; } catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+                    try
+                    {
+                        if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                    try { await process.WaitForExitAsync(CancellationToken.None); }
+                    catch (InvalidOperationException) { }
+                    try { await stderr; }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+                    catch (IOException) { }
                 }
+                if (DateTimeOffset.UtcNow - startedAt >= TimeSpan.FromSeconds(30))
+                    backoff = TimeSpan.FromSeconds(1);
                 await Task.Delay(backoff, stoppingToken);
                 backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));
             }
@@ -111,7 +134,11 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
         }
         finally
         {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            try
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             await process.WaitForExitAsync(CancellationToken.None);
         }
     }
@@ -121,12 +148,24 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
         await foreach (var evt in EkStreamReader.ReadAsync(reader, options.SensorId, session,
                            options.CaptureInterface, options.ServerIp, token))
         {
+            string payload;
             try
             {
-                await queue.EnqueueAsync(JsonSerializer.Serialize(OcsfDnsActivity.Map(evt)), token);
+                payload = JsonSerializer.Serialize(OcsfDnsActivity.Map(evt));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Interlocked.Increment(ref _droppedMappingErrors);
+                logger.LogWarning("Capture event skipped ({Type}): {Reason}", ex.GetType().Name, ex.Message);
+                continue;
+            }
+            try
+            {
+                await queue.EnqueueAsync(payload, token);
             }
             catch (QueueFullException)
             {
+                Interlocked.Increment(ref _droppedQueueFull);
                 logger.LogError("Capture event dropped: queue byte quota reached");
             }
         }
@@ -134,12 +173,16 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
 
     private async Task DrainErrorsAsync(TextReader reader, CancellationToken token)
     {
-        while (!token.IsCancellationRequested)
+        try
         {
-            var line = await reader.ReadLineAsync(token);
-            if (line is null) return;
-            logger.LogWarning("TShark: {Diagnostic}", line);
+            while (!token.IsCancellationRequested)
+            {
+                var line = await reader.ReadLineAsync(token);
+                if (line is null) return;
+                logger.LogWarning("TShark: {Diagnostic}", line);
+            }
         }
+        catch (IOException) { }
     }
 
     private async Task UploadLoopAsync(EventQueue queue, HttpBatchSender sender, CancellationToken token)
@@ -155,7 +198,11 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
                     logger.LogInformation("Cribl acknowledged {Count} queued events", sender.LastBatchCount);
                 return success;
             }
-            catch (Exception e) when ((e is HttpRequestException or TaskCanceledException) && !token.IsCancellationRequested)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception e)
             {
                 logger.LogWarning("Cribl delivery failed; queue retained for retry: {Type}", e.GetType().Name);
                 return false;

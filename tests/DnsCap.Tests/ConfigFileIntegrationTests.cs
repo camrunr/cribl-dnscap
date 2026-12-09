@@ -11,6 +11,7 @@ public class ConfigFileIntegrationTests
         try
         {
             File.WriteAllText(path, "DNSCAP_CRIBL_URL=https://example.test:20000\nDNSCAP_CRIBL_TOKEN=placeholder\n");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             var values = new Dictionary<string, string?>
             {
                 ["DNSCAP_CONFIG_PATH"] = path, ["DNSCAP_CRIBL_URL"] = null,

@@ -1,10 +1,10 @@
-# Windows DNS Capture to Cribl Stream Implementation Plan
+# DNS Capture to Cribl Stream Implementation Plan
 
 > **For Hermes:** Use the subagent-driven-development skill to implement this plan task-by-task, if available
 
-**Goal:** Continuously capture client DNS traffic runing on a windows server where the collector is installed and deliver compact, individually structured JSON events in HTTP batches to Cribl Stream. The collector should be able to aggregate based on configurable metric and dimensions over a specified time window to reduce the amount of data sent upstream for analysis, although raw 1:1 delivery is also allowed.
+**Goal:** Continuously capture client DNS traffic runing on a server where the collector is installed and deliver compact, individually structured JSON events in HTTP batches to Cribl Stream. The collector should be able to aggregate based on configurable metric and dimensions over a specified time window to reduce the amount of data sent upstream for analysis, although raw 1:1 delivery is also allowed.
 
-**Architecture:** A Windows service on the DNS server supervises TShark/Npcap capture of inbound client DNS queries, normalizes decoded DNS messages, commits events to a bounded durable local queue, and independently uploads batches over authenticated HTTPS with JSON payload. Packet capture must never wait on HTTP delivery. Server placement is confirmed; initially we are targting Microsoft DNS Server but we should be able to handle any captured DNS traffic regardless of platform. For Microsoft DNS, analytical ETW is an optional input alternative to evaluate, not a prerequisite for packet capture.
+**Architecture:** Support both a Windows-based service and a linux, systemd service. Using TShark/Npcap capture of inbound client DNS queries, normalizes decoded DNS messages, commits events to a bounded durable local queue, and independently uploads batches over authenticated HTTPS with JSON payload. Packet capture must never wait on HTTP delivery. Server placement is confirmed; initially we are targting Microsoft DNS Server but we should be able to handle any captured DNS traffic regardless of platform. For Microsoft DNS, analytical ETW is an optional input alternative to evaluate, not a prerequisite for packet capture.
 
 **Tech Stack:** Proposed production wrapper for Windows: C# on a supported .NET LTS runtime with Windows Service integration; Wireshark command-line tools (TShark, optionally dumpcap); Npcap; SQLite durable queue; Cribl Stream HTTP/S Bulk API Source. For Linux, assume the same stack as much as possible, and integrate with systemd for service management. Python is an acceptable prototype alternative if an existing managed Python deployment makes packaging easier. As long as we can instantiate the collector as a native service on the system
 
@@ -35,16 +35,6 @@ Proposed first release:
 ## Input selection on the confirmed DNS server
 
 The requested packet-capture path remains the primary plan. Capture on every relevant listening NIC/address; include loopback only if local clients are in scope. Validate virtual/NIC-team behavior and avoid duplicate observations. No network mirroring is required for client traffic that actually arrives at this server.
-
-### Optional alternative if this is Microsoft DNS Server
-
-Evaluate DNS analytical ETW events if avoiding a capture driver is desirable. Microsoft documents query/response activity, fields such as QNAME/QTYPE/XID, and ETW consumer support. Standard DNS Audit logs track configuration changes and are not a per-query replacement. Analytical events are disabled by default; logging impact must be measured.[5]
-
-Benefits: avoids Npcap dependency and its capture-driver/packaging questions, while using the DNS service's own observations.
-
-Caveat: DNS analytical logging uses ETL and has special live/circular-log reading behavior. Do not assume that a normal Windows Event Log subscription, or simply entering the channel into Cribl Edge, will continuously read it. Cribl Edge documents JSON Windows Event Log collection generally, but the DNS analytical path must be proven on the selected release. A dedicated ETW consumer may be necessary.[5][9]
-
-Do not choose legacy verbose DNS debug-file logging as the always-on default; Microsoft warns it can be resource intensive and recommends temporary diagnostic use.[5]
 
 ### Capture permissions and loopback
 
