@@ -8,5 +8,7 @@ __pycache__/
 **/bin/
 **/obj/
 **/TestResults/
+publish/
+dist/
 *.user
 *.suo
