@@ -10,5 +10,6 @@ __pycache__/
 **/TestResults/
 publish/
 dist/
+backup/
 *.user
 *.suo
