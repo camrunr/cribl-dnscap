@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace DnsCap;
@@ -29,7 +30,7 @@ public static class OcsfDnsActivity
             ["type"] = TypeName(question.Type),
             ["class"] = ClassName(question.Class)
         };
-        if (ushort.TryParse(value.TransactionId, out var packetUid)) query["packet_uid"] = packetUid;
+        if (TryParseUShort(value.TransactionId, out var packetUid)) query["packet_uid"] = packetUid;
         var doc = new JsonObject
         {
             ["activity_id"] = response ? 2 : 1,
@@ -99,4 +100,13 @@ public static class OcsfDnsActivity
         1 => "A", 2 => "NS", 5 => "CNAME", 6 => "SOA", 12 => "PTR", 15 => "MX", 16 => "TXT", 28 => "AAAA", 33 => "SRV", 41 => "OPT", 255 => "ANY", _ => "TYPE" + type
     };
     private static string ClassName(int type) => type switch { 1 => "IN", 3 => "CH", 4 => "HS", _ => "CLASS" + type };
+
+    private static bool TryParseUShort(string? text, out ushort value)
+    {
+        if (text is null) { value = 0; return false; }
+        var span = text.AsSpan().Trim();
+        if (span.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            return ushort.TryParse(span[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
+        return ushort.TryParse(span, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+    }
 }

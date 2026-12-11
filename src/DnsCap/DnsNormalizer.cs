@@ -43,7 +43,7 @@ public static class DnsNormalizer
             var srcPort = ek ? Field(layers, transport, $"{transport}_{transport}_srcport") : flat ? Field(layers, $"{transport}_srcport") : Field(layers, transport, $"{transport}.srcport");
             var dstPort = ek ? Field(layers, transport, $"{transport}_{transport}_dstport") : flat ? Field(layers, $"{transport}_dstport") : Field(layers, transport, $"{transport}.dstport");
             var response = Field(dns, ek ? "dns_dns_flags_response" : flat ? "dns_flags_response" : "dns.flags.response") is "1" or "True" or "true";
-            if (Field(dns, ek ? "dns_dns_flags_opcode" : flat ? "dns_flags_opcode" : "dns.flags.opcode") != "0" ||
+            if (!TryParseInt(Field(dns, ek ? "dns_dns_flags_opcode" : flat ? "dns_flags_opcode" : "dns.flags.opcode"), out var opcode) || opcode != 0 ||
                 (response ? src != serverIp || srcPort != "53" : dst != serverIp || dstPort != "53")) return null;
             var timeText = ek ? Field(layers, "frame", "frame_frame_time_epoch") : flat ? Field(layers, "frame_time_epoch") : Field(layers, "frame", "frame.time_epoch");
             if (!(double.TryParse(timeText, NumberStyles.Float, CultureInfo.InvariantCulture, out var time) ||
@@ -55,8 +55,8 @@ public static class DnsNormalizer
                 foreach (var entry in queryObject.EnumerateObject())
                 {
                     var q = entry.Value;
-                    if (int.TryParse(Field(q, "dns.qry.type"), out var type) &&
-                        int.TryParse(Field(q, "dns.qry.class"), out var qclass))
+                    if (TryParseInt(Field(q, "dns.qry.type"), out var type) &&
+                        TryParseInt(Field(q, "dns.qry.class"), out var qclass))
                         questions.Add(new DnsQuestion(Field(q, "dns.qry.name") ?? "", type, qclass));
                 }
             else if (dns.TryGetProperty(ek ? "dns_dns_qry_name" : flat ? "dns_qry_name" : "dns.qry.name", out _))
@@ -65,7 +65,7 @@ public static class DnsNormalizer
                 var types = Values(dns, ek ? "dns_dns_qry_type" : flat ? "dns_qry_type" : "dns.qry.type");
                 var classes = Values(dns, ek ? "dns_dns_qry_class" : flat ? "dns_qry_class" : "dns.qry.class");
                 for (var i = 0; i < names.Count && i < types.Count && i < classes.Count; i++)
-                    if (int.TryParse(types[i], out var type) && int.TryParse(classes[i], out var qclass))
+                    if (TryParseInt(types[i], out var type) && TryParseInt(classes[i], out var qclass))
                         questions.Add(new DnsQuestion(names[i], type, qclass));
             }
             var answers = new List<string>();
@@ -80,7 +80,7 @@ public static class DnsNormalizer
                                 Field(entry.Value, "dns.cname") ?? Field(entry.Value, "dns.txt");
                     if (value is not null) answers.Add(value);
                 }
-            int? rcode = int.TryParse(Field(dns, ek ? "dns_dns_flags_rcode" : flat ? "dns_flags_rcode" : "dns.flags.rcode"), out var parsed) ? parsed : null;
+            int? rcode = TryParseInt(Field(dns, ek ? "dns_dns_flags_rcode" : flat ? "dns_flags_rcode" : "dns.flags.rcode"), out var parsed) ? parsed : null;
             return new DnsEvent(1, Guid.NewGuid(), time, sensor, session, captureInterface, "client",
                 response ? "response" : "query", src!, dst!, sp, dp, transport,
                 Field(dns, ek ? "dns_dns_id" : flat ? "dns_id" : "dns.id") ?? "", questions, answers, rcode);
@@ -102,4 +102,13 @@ public static class DnsNormalizer
         parent.TryGetProperty(obj, out var child) ? Field(child, key) : null;
     private static string? Field(JsonElement parent, string key) =>
         parent.TryGetProperty(key, out var value) ? value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString() : null;
+
+    private static bool TryParseInt(string? text, out int value)
+    {
+        if (text is null) { value = 0; return false; }
+        var span = text.AsSpan().Trim();
+        if (span.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            return int.TryParse(span[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
+        return int.TryParse(span, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    }
 }
