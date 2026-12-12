@@ -218,6 +218,8 @@ sudo systemctl daemon-reload
 | `DNSCAP_INTERFACE` | *(required for live tshark)* | *(required for live tshark)* | Explicit capture interface (`\Device\NPF_{...}` on Windows, NIC name on Linux); for ETW it only labels `capture_interface` (default `Microsoft-Windows-DNSServer`) |
 | `DNSCAP_QUEUE_PATH` | `C:\ProgramData\DnsCap\events.db` | `/var/lib/dnscap/events.db` | SQLite durable queue database path |
 | `DNSCAP_QUEUE_MAX_BYTES` | `100000000` (100 MB) | `100000000` (100 MB) | Max queued JSON payload bytes before dropping new events |
+| `DNSCAP_BATCH_MAX_EVENTS` | `1000` | `1000` | Max events per HTTPS POST to Cribl (upper bound, not a fill target — partial batches send immediately) |
+| `DNSCAP_BATCH_MAX_BYTES` | `1000000` (1 MB) | `1000000` (1 MB) | Max uncompressed NDJSON bytes per POST; raise both batch limits to push past ~2,500 QPS (fewer round trips), at the cost of larger retransmits on delivery failures |
 | `DNSCAP_TSHARK_PATH` | `C:\Program Files\Wireshark\tshark.exe` | `tshark` | Path to `tshark` executable |
 | `DNSCAP_SENSOR_ID` | Hostname (`MachineName`) | Hostname (`MachineName`) | Populates `metadata.product.uid` |
 | `DNSCAP_AGGREGATION_MODE` | `raw` | `raw` | Only `raw` is currently supported |
@@ -257,6 +259,7 @@ Sizing guidance:
 
 - **≤2,500 QPS:** defaults are fine.
 - **Above that, or for outage buffering:** raise `DNSCAP_QUEUE_MAX_BYTES`. Budget ~800 bytes/event for OCSF (roughly half for raw format): 1,000 QPS ≈ 1.6 MB/s of queue growth when Cribl is unreachable, so 1 GB buys ~10 minutes of outage buffering at that rate.
+- **Sustained rates above ~2,500 QPS:** also raise `DNSCAP_BATCH_MAX_EVENTS` / `DNSCAP_BATCH_MAX_BYTES` (e.g., `5000` / `5000000`) so each network round trip carries more events; upload throughput is round-trip-bound. Partial batches always send immediately, so larger limits do not add latency at lower rates.
 - Delivery is gzip-compressed (~8–10× for DNS text), so network egress at 1,000 QPS is roughly 15–20 GB/day for OCSF; raw format is smaller still.
 
 ## Troubleshooting & Known Limitations

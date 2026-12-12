@@ -9,6 +9,8 @@ public sealed record CollectorOptions(
     public string? ConfigPath { get; init; }
     public string OutputFormat { get; init; } = "ocsf";
     public string CaptureSource { get; init; } = OperatingSystem.IsWindows() ? "etw" : "tshark";
+    public int BatchMaxEvents { get; init; } = 1000;
+    public int BatchMaxBytes { get; init; } = 1_000_000;
     public static CollectorOptions FromEnvironment() => FromValues(Environment.GetEnvironmentVariable);
     public static CollectorOptions FromValues(Func<string, string?> getVariable, bool? isWindows = null)
     {
@@ -31,6 +33,14 @@ public sealed record CollectorOptions(
         var quotaText = Get("QUEUE_MAX_BYTES");
         if (quotaText is not null && (!long.TryParse(quotaText, out var parsedQuota) || parsedQuota <= 0))
             throw new ArgumentException("DNSCAP_QUEUE_MAX_BYTES must be a positive integer");
+        int ParsePositiveInt(string key, int fallback)
+        {
+            var text = Get(key);
+            if (text is null) return fallback;
+            if (!int.TryParse(text, out var parsed) || parsed <= 0)
+                throw new ArgumentException($"DNSCAP_{key} must be a positive integer");
+            return parsed;
+        }
         return new CollectorOptions(
             Get("TSHARK_PATH") ?? (windows ? @"C:\Program Files\Wireshark\tshark.exe" : "tshark"),
             Get("INTERFACE") ?? "",
@@ -40,7 +50,9 @@ public sealed record CollectorOptions(
             Get("SENSOR_ID") ?? Environment.MachineName,
             Get("REPLAY_PATH"), Get("CRIBL_URL") ?? file?.Url, Get("CRIBL_TOKEN") ?? file?.Token, Get("AGGREGATION_MODE"))
             { ConfigPath = configPath, OutputFormat = Get("OUTPUT_FORMAT") ?? file?.OutputFormat ?? "ocsf",
-              CaptureSource = Get("CAPTURE_SOURCE") ?? file?.CaptureSource ?? (windows ? "etw" : "tshark") };
+              CaptureSource = Get("CAPTURE_SOURCE") ?? file?.CaptureSource ?? (windows ? "etw" : "tshark"),
+              BatchMaxEvents = ParsePositiveInt("BATCH_MAX_EVENTS", 1000),
+              BatchMaxBytes = ParsePositiveInt("BATCH_MAX_BYTES", 1_000_000) };
     }
 
     public void Validate()
@@ -53,6 +65,8 @@ public sealed record CollectorOptions(
         if (CaptureSource == "tshark" && string.IsNullOrWhiteSpace(CaptureInterface) && ReplayPath is null)
             throw new ArgumentException("DNSCAP_INTERFACE must be an explicit capture interface");
         if (QueueMaxBytes <= 0) throw new ArgumentOutOfRangeException(nameof(QueueMaxBytes));
+        if (BatchMaxEvents <= 0) throw new ArgumentOutOfRangeException(nameof(BatchMaxEvents));
+        if (BatchMaxBytes <= 0) throw new ArgumentOutOfRangeException(nameof(BatchMaxBytes));
         if (string.IsNullOrWhiteSpace(QueuePath)) throw new ArgumentException("Queue path required");
         if (CriblUrl is null || CriblToken is null)
         {

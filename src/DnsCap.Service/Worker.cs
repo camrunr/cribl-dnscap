@@ -35,7 +35,7 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
                 var sender = new HttpBatchSender(httpClient ?? ownedHttp!, delivery.Endpoint, delivery.Authorization);
                 while (await queue.CountAsync(stoppingToken) > 0)
                 {
-                    if (!await sender.FlushAsync(queue, 1000, 1_000_000, stoppingToken))
+                    if (!await sender.FlushAsync(queue, options.BatchMaxEvents, options.BatchMaxBytes, stoppingToken))
                         throw new InvalidOperationException($"Replay batch not acknowledged (HTTP {sender.LastStatusCode}, {sender.LastOutcome}, sent={sender.LastBatchCount}); queue retained");
                 }
             }
@@ -270,7 +270,7 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
                 bool success;
                 do
                 {
-                    success = await sender.FlushAsync(queue, 1000, 1_000_000, token);
+                    success = await sender.FlushAsync(queue, options.BatchMaxEvents, options.BatchMaxBytes, token);
                     if (!success)
                         logger.LogWarning("Cribl batch not acknowledged (HTTP {Status}); queue retained for retry", sender.LastStatusCode);
                     else if (sender.LastBatchCount > 0)
