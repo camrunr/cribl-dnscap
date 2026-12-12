@@ -2,7 +2,7 @@ using DnsCap;
 
 namespace DnsCap.Service;
 
-public sealed record CriblFileSettings(string Url, string Token);
+public sealed record CriblFileSettings(string Url, string Token, string? OutputFormat = null);
 
 public static class CollectorConfigFile
 {
@@ -16,7 +16,7 @@ public static class CollectorConfigFile
             var split = line.IndexOf('=');
             if (split <= 0) throw new FormatException("Invalid collector configuration line");
             var key = line[..split].Trim();
-            if (key is not ("DNSCAP_CRIBL_URL" or "DNSCAP_CRIBL_TOKEN") ||
+            if (key is not ("DNSCAP_CRIBL_URL" or "DNSCAP_CRIBL_TOKEN" or "DNSCAP_OUTPUT_FORMAT") ||
                 !values.TryAdd(key, line[(split + 1)..].Trim()))
                 throw new FormatException("Unknown or duplicate collector configuration key");
         }
@@ -24,6 +24,9 @@ public static class CollectorConfigFile
             !values.TryGetValue("DNSCAP_CRIBL_TOKEN", out var token))
             throw new FormatException("Both Cribl URL and token are required");
         _ = DeliverySettings.FromValues(url, token);
-        return new CriblFileSettings(url, token);
+        var format = values.GetValueOrDefault("DNSCAP_OUTPUT_FORMAT");
+        if (format is not (null or "ocsf" or "raw"))
+            throw new FormatException("DNSCAP_OUTPUT_FORMAT must be 'ocsf' or 'raw'");
+        return new CriblFileSettings(url, token, format);
     }
 }

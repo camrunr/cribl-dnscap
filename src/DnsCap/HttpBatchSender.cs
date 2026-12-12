@@ -29,6 +29,12 @@ public sealed class HttpBatchSender
         {
             metadataObject["transmit_time"] = sentEpochSeconds * 1000;
         }
+        else if (record.ContainsKey("_raw"))
+        {
+            // Raw wrappers keep _time as the event (capture) time in epoch seconds;
+            // the send attempt is stamped separately in epoch milliseconds.
+            record["transmit_time"] = sentEpochSeconds * 1000;
+        }
         else
         {
             if (record.TryGetPropertyValue("_time", out var captureTime) && captureTime is not null)

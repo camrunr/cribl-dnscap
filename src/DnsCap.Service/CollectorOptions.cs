@@ -7,6 +7,7 @@ public sealed record CollectorOptions(
     string? CriblUrl, string? CriblToken, string? AggregationMode)
 {
     public string? ConfigPath { get; init; }
+    public string OutputFormat { get; init; } = "ocsf";
     public static CollectorOptions FromEnvironment() => FromValues(Environment.GetEnvironmentVariable);
     public static CollectorOptions FromValues(Func<string, string?> getVariable, bool? isWindows = null)
     {
@@ -37,7 +38,7 @@ public sealed record CollectorOptions(
             quotaText is null ? 100_000_000 : long.Parse(quotaText),
             Get("SENSOR_ID") ?? Environment.MachineName,
             Get("REPLAY_PATH"), Get("CRIBL_URL") ?? file?.Url, Get("CRIBL_TOKEN") ?? file?.Token, Get("AGGREGATION_MODE"))
-            { ConfigPath = configPath };
+            { ConfigPath = configPath, OutputFormat = Get("OUTPUT_FORMAT") ?? file?.OutputFormat ?? "ocsf" };
     }
 
     public void Validate()
@@ -57,5 +58,7 @@ public sealed record CollectorOptions(
         else _ = DeliverySettings.FromValues(CriblUrl, CriblToken);
         if (AggregationMode is not null && AggregationMode != "raw")
             throw new ArgumentException("Only raw mode is supported until aggregate windows are durable");
+        if (OutputFormat is not ("ocsf" or "raw"))
+            throw new ArgumentException("DNSCAP_OUTPUT_FORMAT must be 'ocsf' or 'raw'");
     }
 }

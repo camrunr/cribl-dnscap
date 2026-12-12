@@ -19,6 +19,22 @@ public class CollectorConfigFileTests
     }
 
     [Fact]
+    public void ReadsOptionalOutputFormatAndRejectsUnknownValues()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"dnscap-config-{Guid.NewGuid()}.txt");
+        try
+        {
+            File.WriteAllText(path, "DNSCAP_CRIBL_URL=https://example.test:20000\nDNSCAP_CRIBL_TOKEN=test-value\nDNSCAP_OUTPUT_FORMAT=raw\n");
+            Assert.Equal("raw", CollectorConfigFile.Read(path).OutputFormat);
+            File.WriteAllText(path, "DNSCAP_CRIBL_URL=https://example.test:20000\nDNSCAP_CRIBL_TOKEN=test-value\n");
+            Assert.Null(CollectorConfigFile.Read(path).OutputFormat);
+            File.WriteAllText(path, "DNSCAP_CRIBL_URL=https://example.test:20000\nDNSCAP_CRIBL_TOKEN=test-value\nDNSCAP_OUTPUT_FORMAT=xml\n");
+            Assert.Throws<FormatException>(() => CollectorConfigFile.Read(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void RejectsDuplicateOrIncompleteKeys()
     {
         var path = Path.Combine(Path.GetTempPath(), $"dnscap-config-{Guid.NewGuid()}.txt");

@@ -1,0 +1,30 @@
+{
+  "id": "dnscap_raw_to_ocsf",
+  "conf": {
+    "output": "default",
+    "streamtags": [],
+    "groups": {},
+    "asyncFuncTimeout": 1000,
+    "description": "Rebuilds OCSF 1.8.0 DNS Activity (class_uid 4003) events from DnsCap raw text lines (DNSCAP_OUTPUT_FORMAT=raw). Port of src/DnsCap/OcsfDnsActivity.cs; keep the two in sync.",
+    "functions": [
+      {
+        "id": "code",
+        "filter": "class_uid == null && typeof _raw === 'string'",
+        "disabled": false,
+        "final": false,
+        "description": "Parse DnsCap raw line and build OCSF DNS Activity",
+        "conf": {
+          "code": "(() => {\n  // Line format (src/DnsCap/RawDnsText.cs):\n  // <iso-time> <kind> <transport> <src>:<sport> -> <dst>:<dport> txid=<id|-> <name class type>[;...]|- [rcode=<n>] [answers=<a>,...]\n  const m = /^(\\S+) (query|response) (\\S+) (.+?):(\\d+) -> (.+?):(\\d+) txid=(\\S+) (.*)$/.exec(__e._raw);\n  if (!m) { __e.__dnscap_drop = true; return; }\n  let tail = m[9], answersText = null, rcode = null;\n  const ai = tail.indexOf(' answers=');\n  if (ai >= 0) { answersText = tail.slice(ai + 9); tail = tail.slice(0, ai); }\n  const ri = tail.indexOf(' rcode=');\n  if (ri >= 0) { rcode = Number(tail.slice(ri + 7)); tail = tail.slice(0, ri); }\n  const questions = [];\n  if (tail !== '-') for (const part of tail.split(';')) {\n    const toks = part.split(' ');\n    if (toks.length < 3) continue;\n    const type = toks.pop(), cls = toks.pop();\n    questions.push({ name: toks.join(' '), cls, type });\n  }\n  // OcsfDnsActivity.Map throws without a query hostname; the agent drops those events.\n  if (!questions.length || !questions[0].name.trim()) { __e.__dnscap_drop = true; return; }\n  const response = m[2] === 'response';\n  const srcIp = m[4], dstIp = m[6], srcPort = Number(m[5]), dstPort = Number(m[7]);\n  const clientIp = response ? dstIp : srcIp, serverIp = response ? srcIp : dstIp;\n  const clientPort = response ? dstPort : srcPort, serverPort = response ? srcPort : dstPort;\n  const tx = m[8] === '-' ? '' : m[8];\n  // New wrappers carry the capture time in _time (and the send stamp in transmit_time);\n  // old wrappers carried send time in _time and capture time in capture_time.\n  const timeMs = typeof __e.capture_time === 'number' ? Math.round(__e.capture_time * 1000) : typeof __e._time === 'number' ? Math.round(__e._time * 1000) : Date.parse(m[1]);\n  const transmitMs = typeof __e.transmit_time === 'number' ? __e.transmit_time : typeof __e.capture_time === 'number' && typeof __e._time === 'number' ? Math.round(__e._time * 1000) : Date.now();\n  const typeId = t => { const ids = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28, SRV: 33, OPT: 41, ANY: 255 }; if (ids[t] !== undefined) return ids[t]; const n = /^TYPE(\\d+)$/.exec(t); return n ? Number(n[1]) : NaN; };\n  const classId = c => { const ids = { IN: 1, CH: 3, HS: 4 }; if (ids[c] !== undefined) return ids[c]; const n = /^CLASS(\\d+)$/.exec(c); return n ? Number(n[1]) : NaN; };\n  const query = { hostname: questions[0].name, opcode_id: 0, type: questions[0].type, class: questions[0].cls };\n  let packetUid = null;\n  if (/^0x[0-9a-fA-F]+$/.test(tx)) packetUid = parseInt(tx.slice(2), 16);\n  else if (/^\\d+$/.test(tx)) packetUid = parseInt(tx, 10);\n  if (packetUid !== null && packetUid <= 65535) query.packet_uid = packetUid;\n  const unmapped = { observation_leg: 'client', dns_transaction_id: tx, question_count: questions.length };\n  if (__e.capture_interface != null) unmapped.capture_interface = __e.capture_interface;\n  if (__e.capture_session_id != null) unmapped.capture_session_id = __e.capture_session_id;\n  if (questions.length > 1) unmapped.additional_questions = questions.slice(1).map(q => ({ name: q.name, type_id: typeId(q.type), class_id: classId(q.cls) }));\n  const uid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); });\n  __e.activity_id = response ? 2 : 1;\n  __e.category_uid = 4;\n  __e.class_uid = 4003;\n  __e.type_uid = response ? 400302 : 400301;\n  __e.severity_id = 1;\n  __e.time = timeMs;\n  __e[response ? 'response_time' : 'query_time'] = timeMs;\n  __e.metadata = { version: '1.8.0', uid, product: { name: 'DnsCap', uid: __e.sensor_id || __e.host || 'unknown', vendor_name: 'Cribl' }, transmit_time: transmitMs };\n  __e.src_endpoint = { ip: clientIp, port: clientPort };\n  __e.dst_endpoint = { ip: serverIp, port: serverPort };\n  __e.connection_info = { direction_id: 0, protocol_name: m[3], protocol_num: m[3] === 'udp' ? 17 : 6, protocol_ver_id: clientIp.includes(':') ? 6 : 4 };\n  __e.app_protocol_name = 'dns';\n  __e.query = query;\n  __e.unmapped = unmapped;\n  if (response) {\n    __e.answers = answersText === null ? [] : answersText.split(',').map(a => ({ rdata: a }));\n    if (rcode !== null && Number.isFinite(rcode)) {\n      const normalized = rcode < 0 || rcode > 65535 ? 99 : (rcode <= 11 || (rcode >= 16 && rcode <= 23)) ? rcode : ((rcode >= 3841 && rcode <= 4095) || rcode === 65535) ? 25 : 24;\n      __e.rcode_id = normalized;\n      __e.rcode = normalized <= 11 ? ['NoError', 'FormError', 'ServError', 'NXDomain', 'NotImp', 'Refused', 'YXDomain', 'YXRRSet', 'NXRRSet', 'NotAuth', 'NotZone', 'DSOTYPENI'][normalized]\n        : normalized === 24 ? 'Unassigned' : normalized === 25 ? 'Reserved'\n        : ({ 16: 'BADSIG_VERS', 17: 'BADKEY', 18: 'BADTIME', 19: 'BADMODE', 20: 'BADNAME', 21: 'BADALG', 22: 'BADTRUNC', 23: 'BADCOOKIE' })[normalized] || 'Other';\n      if (normalized !== rcode) unmapped.dns_rcode_numeric = rcode;\n    }\n  }\n  __e._time = timeMs / 1000;\n  delete __e._raw;\n  delete __e.capture_time;\n  delete __e.sensor_id;\n  delete __e.capture_interface;\n  delete __e.capture_session_id;\n  delete __e.transmit_time;\n})();"
+        }
+      },
+      {
+        "id": "drop",
+        "filter": "__dnscap_drop === true",
+        "disabled": false,
+        "final": true,
+        "description": "Drop lines the agent would also have dropped (unparseable or no query hostname)",
+        "conf": {}
+      }
+    ]
+  }
+}

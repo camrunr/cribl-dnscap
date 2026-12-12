@@ -1,6 +1,7 @@
 using DnsCap;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace DnsCap.Service;
 
@@ -151,7 +152,15 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
             string payload;
             try
             {
-                payload = JsonSerializer.Serialize(OcsfDnsActivity.Map(evt));
+                payload = options.OutputFormat == "raw"
+                    ? new JsonObject
+                    {
+                        ["_time"] = evt.Time, ["sensor_id"] = evt.SensorId,
+                        ["capture_session_id"] = evt.CaptureSessionId,
+                        ["capture_interface"] = evt.CaptureInterface,
+                        ["_raw"] = RawDnsText.Format(evt)
+                    }.ToJsonString()
+                    : JsonSerializer.Serialize(OcsfDnsActivity.Map(evt));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

@@ -97,6 +97,15 @@ DNSCAP_CRIBL_TOKEN=YOUR-BEARER-TOKEN
 
 *(If you omit `/cribl/_bulk` and pass only `https://host:port`, the collector automatically appends `/cribl/_bulk`.)*
 
+Optionally add `DNSCAP_OUTPUT_FORMAT=raw` to emit each DNS query or response as a single plain-text line (delivered in the `_raw` field, alongside `sensor_id`, `capture_session_id`, and `capture_interface`; `_time` carries the event time in epoch seconds with millisecond precision, and `transmit_time` the send attempt in epoch milliseconds) instead of OCSF DNS Activity JSON:
+
+```text
+2026-10-18T01:00:43.177Z query udp 172.31.24.89:54189 -> 172.31.19.60:53 txid=16397 dns.collector.test IN A
+2026-10-18T01:00:43.179Z response udp 172.31.19.60:53 -> 172.31.24.89:54189 txid=16397 dns.collector.test IN A rcode=0 answers=172.31.19.60
+```
+
+Raw mode offloads OCSF mapping from the resolver: the [`cribl/`](cribl/) directory ships a Cribl Stream pipeline (`dnscap-raw-to-ocsf.json`) that rebuilds the identical OCSF 4003 events in Stream instead.
+
 ### 3. Install and start the service
 
 ```powershell
@@ -166,6 +175,8 @@ DNSCAP_CRIBL_URL=https://YOUR-CRIBL-WORKER:10080/cribl/_bulk
 DNSCAP_CRIBL_TOKEN=YOUR-BEARER-TOKEN
 ```
 
+Optionally add `DNSCAP_OUTPUT_FORMAT=raw` to emit one plain-text line per DNS query/response instead of OCSF JSON (see the Windows section above for the line format).
+
 ### 3. Install and start the service
 
 From the repository root:
@@ -205,7 +216,7 @@ sudo systemctl daemon-reload
 
 | Setting | Default (Windows) | Default (Linux) | Purpose |
 |---|---|---|---|
-| `DNSCAP_CONFIG_PATH` | `C:\ProgramData\DnsCap\collector.conf` | `/etc/dnscap/collector.conf` | File containing `DNSCAP_CRIBL_URL` and `DNSCAP_CRIBL_TOKEN` |
+| `DNSCAP_CONFIG_PATH` | `C:\ProgramData\DnsCap\collector.conf` | `/etc/dnscap/collector.conf` | File containing `DNSCAP_CRIBL_URL`, `DNSCAP_CRIBL_TOKEN`, and optionally `DNSCAP_OUTPUT_FORMAT` |
 | `DNSCAP_CRIBL_URL` | *(from config file)* | *(from config file)* | HTTPS Cribl Stream Bulk Source URL (`/cribl/_bulk` appended if path is `/`) |
 | `DNSCAP_CRIBL_TOKEN` | *(from config file)* | *(from config file)* | Bearer token for Cribl Stream Bulk Source |
 | `DNSCAP_SERVER_IP` | *(required)* | *(required)* | Local DNS server listening IP (filters out outbound recursion) |
@@ -215,6 +226,7 @@ sudo systemctl daemon-reload
 | `DNSCAP_TSHARK_PATH` | `C:\Program Files\Wireshark\tshark.exe` | `tshark` | Path to `tshark` executable |
 | `DNSCAP_SENSOR_ID` | Hostname (`MachineName`) | Hostname (`MachineName`) | Populates `metadata.product.uid` |
 | `DNSCAP_AGGREGATION_MODE` | `raw` | `raw` | Only `raw` is currently supported |
+| `DNSCAP_OUTPUT_FORMAT` | `ocsf` | `ocsf` | `ocsf` emits OCSF 4003 DNS Activity JSON; `raw` emits one plain-text line per query/response (sent as `_raw`; pair with the pipeline in `cribl/` to rebuild OCSF in Stream) |
 | `DNSCAP_REPLAY_PATH` | *(unset)* | *(unset)* | Optional EK NDJSON file to replay once and exit (diagnostics/testing) |
 
 Environment variables take precedence over values in `DNSCAP_CONFIG_PATH`. Never put `DNSCAP_CRIBL_TOKEN` on a command line or in a systemd unit file.
