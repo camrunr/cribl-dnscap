@@ -1,5 +1,7 @@
 # DNS Capture to Cribl Stream Implementation Plan
 
+> **Backlog (next session):** Optimize the Linux capture path, ditching tshark if a better native source exists — mirroring the Windows move to ETW. Candidates to evaluate: **dnstap** (native structured telemetry from BIND/Unbound/PowerDNS/Knot — the closest Linux analog to the ETW provider, but not available for all resolvers), **AF_PACKET/eBPF** in-process capture (works for any DNS server incl. forwarded Microsoft-DNS-on-Linux edge cases, reuses `DnsWireFormat` for parsing), or **libpcap via SharpPcap** (least change from today, drops the tshark process + EK JSON hop). Keep raw/ocsf output and parity harness invariant, as with the ETW rewrite.
+
 > **For Hermes:** Use the subagent-driven-development skill to implement this plan task-by-task, if available
 
 **Goal:** Continuously capture client DNS traffic runing on a server where the collector is installed and deliver compact, individually structured JSON events in HTTP batches to Cribl Stream. The collector should be able to aggregate based on configurable metric and dimensions over a specified time window to reduce the amount of data sent upstream for analysis, although raw 1:1 delivery is also allowed.
