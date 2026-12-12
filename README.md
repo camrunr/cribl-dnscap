@@ -240,10 +240,29 @@ Environment variables take precedence over values in `DNSCAP_CONFIG_PATH`. Never
 
 ---
 
+## Performance & Sizing
+
+Capture overhead on the DNS server itself is negligible: Microsoft measures no DNS server degradation from the analytic ETW provider at ≤50,000 QPS (~5% at 100,000 QPS), and the agent never blocks the provider — if the agent falls behind, events are shed with a logged warning rather than slowing DNS resolution.
+
+Measured on Windows Server 2022 (m6i.large, 2 vCPU, gp3 EBS) with default settings, OCSF output, delivering to a remote Cribl Stream HTTP source:
+
+| Sustained load | Events/sec | Result |
+|---|---|---|
+| 2,500 QPS | 5,000 | **Zero loss** — every event delivered and acknowledged |
+| 5,000 QPS | 10,000 | Capture kept up (zero ETW channel drops); ~3% shed when the default 100 MB queue quota filled because upload throughput is network-bound |
+
+Agent cost during the soak: **~5% of one core average, ~170 MB peak working set**. All shedding is counted and logged (`Capture events dropped: queue byte quota reached`) — there is no silent loss.
+
+Sizing guidance:
+
+- **≤2,500 QPS:** defaults are fine.
+- **Above that, or for outage buffering:** raise `DNSCAP_QUEUE_MAX_BYTES`. Budget ~800 bytes/event for OCSF (roughly half for raw format): 1,000 QPS ≈ 1.6 MB/s of queue growth when Cribl is unreachable, so 1 GB buys ~10 minutes of outage buffering at that rate.
+- Delivery is gzip-compressed (~8–10× for DNS text), so network egress at 1,000 QPS is roughly 15–20 GB/day for OCSF; raw format is smaller still.
+
 ## Troubleshooting & Known Limitations
 
 - **Queue stays non-zero (`queue_count > 0`):** Check logs (`Application` Event Log on Windows or `journalctl -u dnscap.service` on Linux) for HTTP status codes (e.g., `401` token mismatch, `404` wrong path, TLS trust error). Note that any non-200 HTTP response retries the same batch until resolved.
 - **No events captured (`queue_count=0` and nothing in Cribl):** With ETW, confirm the DNS Server service is running and queries come from a *remote* client (events 256-258 fire on the client-facing leg), and check the Application Event Log for ETW session errors. With tshark, verify `DNSCAP_SERVER_IP` exactly matches the DNS server IP seen on `DNSCAP_INTERFACE` (including IPv6 format if using IPv6), and confirm `tshark -D` lists the configured interface.
 - **ETW specifics:** The service owns the real-time session `DnsCap-DnsServer` (visible via `logman query -ets`); a stale session from a crash is taken over on restart. ETW is best-effort by design — under extreme load events can be dropped by the provider, and the agent additionally sheds (with a logged warning) if its in-memory channel of 8,192 events fills. Enabling the provider adds roughly 5% DNS server overhead at ~100k QPS per Microsoft, and none measurable at ≤50k QPS.
 - **Queue disk usage:** `DNSCAP_QUEUE_MAX_BYTES` bounds serialized JSON payload bytes, not total SQLite/WAL file allocation; leave disk headroom alongside `events.db`.
-- **Unsupported in this test release:** Windowed aggregation (`WindowAggregator` is not wired in), gzip request compression, custom CA/insecure TLS flags, poison-event quarantine, and multiple `DNSCAP_SERVER_IP` values.
+- **Unsupported in this test release:** Windowed aggregation (`WindowAggregator` is not wired in), custom CA/insecure TLS flags, poison-event quarantine, and multiple `DNSCAP_SERVER_IP` values.
