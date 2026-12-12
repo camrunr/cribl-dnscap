@@ -31,7 +31,7 @@ public class ReplayFlushTests
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            var text = await request.Content!.ReadAsStringAsync(token);
+            var text = await RequestBody.ReadAsync(request, token);
             var count = text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
             return new(System.Net.HttpStatusCode.OK)
             {

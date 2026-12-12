@@ -29,7 +29,7 @@ public class OcsfWirePayloadTests
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            using var doc = JsonDocument.Parse((await request.Content!.ReadAsStringAsync(ct)).Trim());
+            using var doc = JsonDocument.Parse((await RequestBody.ReadAsync(request, ct)).Trim());
             Assert.False(doc.RootElement.TryGetProperty("_time", out _));
             Assert.Equal(1_700_000_000_125L, doc.RootElement.GetProperty("time").GetInt64());
             Assert.Equal(1_800_000_000_000L, doc.RootElement.GetProperty("metadata").GetProperty("transmit_time").GetInt64());

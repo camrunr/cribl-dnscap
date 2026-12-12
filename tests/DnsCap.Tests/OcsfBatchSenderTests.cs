@@ -24,7 +24,7 @@ public class OcsfBatchSenderTests
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            var line = (await request.Content!.ReadAsStringAsync(ct)).Trim();
+            var line = (await RequestBody.ReadAsync(request, ct)).Trim();
             using var doc = System.Text.Json.JsonDocument.Parse(line);
             Assert.Equal(1_700_000_000_123L, doc.RootElement.GetProperty("time").GetInt64());
             Assert.Equal(1_800_000_000_000L, doc.RootElement.GetProperty("metadata").GetProperty("transmit_time").GetInt64());

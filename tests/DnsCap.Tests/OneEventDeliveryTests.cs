@@ -26,7 +26,7 @@ public class OneEventDeliveryTests
             string? payload = null;
             using var http = new HttpClient(new Handler(async request =>
             {
-                payload = await request.Content!.ReadAsStringAsync();
+                payload = await RequestBody.ReadAsync(request);
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 { Content = new StringContent("{\"message\":\"success\",\"count\":1}") };
             }));

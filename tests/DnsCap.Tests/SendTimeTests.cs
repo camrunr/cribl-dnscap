@@ -18,7 +18,7 @@ public class SendTimeTests
             string? seen = null;
             using var http = new HttpClient(new Handler(async request =>
             {
-                seen = await request.Content!.ReadAsStringAsync();
+                seen = await RequestBody.ReadAsync(request);
                 return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
             }));
             var sender = new HttpBatchSender(http, new Uri("https://example.test/cribl/_bulk"), "Bearer placeholder", () => DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));

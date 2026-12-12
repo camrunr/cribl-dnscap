@@ -190,39 +190,59 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
         EnqueueEventsAsync(EkStreamReader.ReadAsync(reader, options.SensorId, session,
             options.CaptureInterface, options.ServerIp, token), queue, token);
 
+    private const int EnqueueBatchLimit = 256;
+
     private async Task EnqueueEventsAsync(IAsyncEnumerable<DnsEvent> events, EventQueue queue, CancellationToken token)
     {
-        await foreach (var evt in events)
+        var batch = new List<string>(EnqueueBatchLimit);
+        await using var enumerator = events.GetAsyncEnumerator(token);
+        var moved = enumerator.MoveNextAsync();
+        while (await moved)
         {
-            string payload;
-            try
-            {
-                payload = options.OutputFormat == "raw"
-                    ? new JsonObject
-                    {
-                        ["_time"] = evt.Time, ["sensor_id"] = evt.SensorId,
-                        ["capture_session_id"] = evt.CaptureSessionId,
-                        ["capture_interface"] = evt.CaptureInterface,
-                        ["_raw"] = RawDnsText.Format(evt)
-                    }.ToJsonString()
-                    : JsonSerializer.Serialize(OcsfDnsActivity.Map(evt));
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Interlocked.Increment(ref _droppedMappingErrors);
-                logger.LogWarning("Capture event skipped ({Type}): {Reason}", ex.GetType().Name, ex.Message);
-                continue;
-            }
-            try
-            {
-                await queue.EnqueueAsync(payload, token);
-            }
-            catch (QueueFullException)
-            {
-                Interlocked.Increment(ref _droppedQueueFull);
-                logger.LogError("Capture event dropped: queue byte quota reached");
-            }
+            if (TrySerialize(enumerator.Current, out var payload)) batch.Add(payload);
+            moved = enumerator.MoveNextAsync();
+            // Commit when the batch is full or no further event is immediately available,
+            // so bursts coalesce into one transaction without adding latency when idle.
+            if (batch.Count >= EnqueueBatchLimit || (!moved.IsCompleted && batch.Count > 0))
+                await CommitBatchAsync(queue, batch, token);
         }
+        await CommitBatchAsync(queue, batch, token);
+    }
+
+    private bool TrySerialize(DnsEvent evt, out string payload)
+    {
+        try
+        {
+            payload = options.OutputFormat == "raw"
+                ? new JsonObject
+                {
+                    ["_time"] = evt.Time, ["sensor_id"] = evt.SensorId,
+                    ["capture_session_id"] = evt.CaptureSessionId,
+                    ["capture_interface"] = evt.CaptureInterface,
+                    ["_raw"] = RawDnsText.Format(evt)
+                }.ToJsonString()
+                : JsonSerializer.Serialize(OcsfDnsActivity.Map(evt));
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Interlocked.Increment(ref _droppedMappingErrors);
+            logger.LogWarning("Capture event skipped ({Type}): {Reason}", ex.GetType().Name, ex.Message);
+            payload = "";
+            return false;
+        }
+    }
+
+    private async Task CommitBatchAsync(EventQueue queue, List<string> batch, CancellationToken token)
+    {
+        if (batch.Count == 0) return;
+        var accepted = await queue.EnqueueBatchAsync(batch, token);
+        if (accepted < batch.Count)
+        {
+            Interlocked.Add(ref _droppedQueueFull, batch.Count - accepted);
+            logger.LogError("Capture events dropped: queue byte quota reached ({Count} dropped)", batch.Count - accepted);
+        }
+        batch.Clear();
     }
 
     private async Task DrainErrorsAsync(TextReader reader, CancellationToken token)
@@ -245,11 +265,17 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
         {
             try
             {
-                var success = await sender.FlushAsync(queue, 1000, 1_000_000, token);
-                if (!success)
-                    logger.LogWarning("Cribl batch not acknowledged (HTTP {Status}); queue retained for retry", sender.LastStatusCode);
-                else if (sender.LastBatchCount > 0)
-                    logger.LogInformation("Cribl acknowledged {Count} queued events", sender.LastBatchCount);
+                // Drain back-to-back until the queue is observed empty, so sustained
+                // throughput is bounded by network round trips rather than the retry delay.
+                bool success;
+                do
+                {
+                    success = await sender.FlushAsync(queue, 1000, 1_000_000, token);
+                    if (!success)
+                        logger.LogWarning("Cribl batch not acknowledged (HTTP {Status}); queue retained for retry", sender.LastStatusCode);
+                    else if (sender.LastBatchCount > 0)
+                        logger.LogInformation("Cribl acknowledged {Count} queued events", sender.LastBatchCount);
+                } while (success && sender.LastBatchCount > 0);
                 return success;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)

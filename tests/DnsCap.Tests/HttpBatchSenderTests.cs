@@ -25,7 +25,7 @@ public class HttpBatchSenderTests
             var seen = "";
             using var http = new HttpClient(new StubHandler(req =>
             {
-                seen = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                seen = RequestBody.ReadAsync(req).GetAwaiter().GetResult();
                 Assert.Equal("Bearer sample", req.Headers.Authorization?.ToString());
                 Assert.Equal("/cribl/_bulk", req.RequestUri?.AbsolutePath);
                 Assert.Equal("application/ndjson", req.Content!.Headers.ContentType?.MediaType);

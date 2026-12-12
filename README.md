@@ -1,6 +1,6 @@
 # cribl-dnscap
 
-Passive DNS capture collector for Windows and Linux DNS servers. On Windows it reads the **Microsoft-Windows-DNSServer ETW analytic provider** directly (no packet capture stack); on Linux it wraps `tshark` (EK JSON output). Both paths normalize client DNS queries and responses into **OCSF 1.8.0 DNS Activity** (`class_uid: 4003`), buffer events in a local SQLite queue, and ship NDJSON batches over HTTPS to a **Cribl Stream HTTP/S Bulk Source**.
+Passive DNS capture collector for Windows and Linux DNS servers. On Windows it reads the **Microsoft-Windows-DNSServer ETW analytic provider** directly (no packet capture stack); on Linux it wraps `tshark` (EK JSON output). Both paths normalize client DNS queries and responses into **OCSF 1.8.0 DNS Activity** (`class_uid: 4003`), buffer events in a local SQLite queue (batched transactional writes), and ship gzip-compressed NDJSON batches over HTTPS to a **Cribl Stream HTTP/S Bulk Source**, draining back-to-back whenever a backlog exists.
 
 > **Status: Test / Evaluation Release**
 > - Supports **raw event mode only** (1:1 OCSF 1.8.0 query and response events; windowed aggregation is not yet enabled).

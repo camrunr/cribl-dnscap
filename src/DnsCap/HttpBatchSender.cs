@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -55,7 +56,8 @@ public sealed class HttpBatchSender
         if (batch.Count == 0) return true;
         using var request = new HttpRequestMessage(HttpMethod.Post, _endpoint);
         request.Headers.Authorization = AuthenticationHeaderValue.Parse(_authorization);
-        request.Content = new StringContent(string.Join("", batch.Select(x => StampAtSend(x.Json, _utcNow().ToUnixTimeSeconds()) + "\n")), Encoding.UTF8, "application/ndjson");
+        var ndjson = string.Join("", batch.Select(x => StampAtSend(x.Json, _utcNow().ToUnixTimeSeconds()) + "\n"));
+        request.Content = Compress(ndjson);
         using var response = await _http.SendAsync(request, token);
         LastStatusCode = (int)response.StatusCode;
         if (response.StatusCode != System.Net.HttpStatusCode.OK)
@@ -68,5 +70,16 @@ public sealed class HttpBatchSender
         await queue.AcknowledgeAsync(batch.Select(x => x.Id), token);
         LastOutcome = "acknowledged";
         return true;
+    }
+
+    private static ByteArrayContent Compress(string ndjson)
+    {
+        using var buffer = new MemoryStream();
+        using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest))
+            gzip.Write(Encoding.UTF8.GetBytes(ndjson));
+        var content = new ByteArrayContent(buffer.ToArray());
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/ndjson") { CharSet = "utf-8" };
+        content.Headers.ContentEncoding.Add("gzip");
+        return content;
     }
 }

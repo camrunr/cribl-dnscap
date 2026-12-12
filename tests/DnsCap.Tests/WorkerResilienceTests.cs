@@ -117,7 +117,7 @@ public class WorkerResilienceTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            var body = await request.Content!.ReadAsStringAsync(token);
+            var body = await RequestBody.ReadAsync(request, token);
             if (Interlocked.Increment(ref _calls) == 1)
             {
                 Interlocked.Increment(ref FailedAttempts);

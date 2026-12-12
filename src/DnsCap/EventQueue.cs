@@ -54,6 +54,46 @@ public sealed class EventQueue : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Inserts a batch in one transaction (one WAL sync instead of one per event).
+    /// Events that would exceed the byte quota are skipped, matching
+    /// <see cref="EnqueueAsync"/> semantics; returns the number accepted.
+    /// </summary>
+    public async Task<int> EnqueueBatchAsync(IReadOnlyList<string> jsons, CancellationToken token = default)
+    {
+        if (jsons.Count == 0) return 0;
+        await _gate.WaitAsync(token);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var accepted = 0;
+            long addedBytes = 0;
+            using var tx = _db.BeginTransaction();
+            await using var cmd = _db.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "INSERT INTO events (json, bytes) VALUES ($json, $bytes)";
+            var json = cmd.Parameters.Add("$json", SqliteType.Text);
+            var bytes = cmd.Parameters.Add("$bytes", SqliteType.Integer);
+            foreach (var item in jsons)
+            {
+                var size = Encoding.UTF8.GetByteCount(item);
+                if (_usedBytes + addedBytes + size > _maxBytes) continue;
+                json.Value = item;
+                bytes.Value = size;
+                await cmd.ExecuteNonQueryAsync(token);
+                accepted++;
+                addedBytes += size;
+            }
+            tx.Commit();
+            _usedBytes += addedBytes;
+            return accepted;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<QueuedEvent>> PeekAsync(int maxCount, int maxBytes, CancellationToken token = default)
     {
         await _gate.WaitAsync(token);

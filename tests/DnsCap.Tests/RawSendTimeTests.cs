@@ -18,7 +18,7 @@ public class RawSendTimeTests
             var observed = new List<string>();
             using var http = new HttpClient(new Handler(async request =>
             {
-                observed.Add(await request.Content!.ReadAsStringAsync());
+                observed.Add(await RequestBody.ReadAsync(request));
                 return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
             }));
             long now = 1_800_000_000;

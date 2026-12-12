@@ -33,7 +33,7 @@ public class ReplayBacklogTests
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            var body = await request.Content!.ReadAsStringAsync(token);
+            var body = await RequestBody.ReadAsync(request, token);
             return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("{\"message\":\"success\",\"count\":3}") };
         }
     }
