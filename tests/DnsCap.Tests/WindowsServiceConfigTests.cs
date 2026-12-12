@@ -39,4 +39,15 @@ public class WindowsServiceConfigTests
         Assert.Contains("*S-1-5-32-544", script);
         Assert.Contains("ReparsePoint", script);
     }
+
+    [Fact]
+    public void WindowsInstallerDefaultsToEtwAndOnlyDemandsPacketCaptureToolingForTShark()
+    {
+        var script = File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../packaging/install-service.ps1")));
+        Assert.Contains("[ValidateSet('etw', 'tshark')][string]$CaptureSource = 'etw'", script);
+        Assert.Contains("DNSCAP_CAPTURE_SOURCE", script);
+        Assert.Contains("$CaptureSource -eq 'tshark'", script);
+        Assert.Contains("Microsoft-Windows-DNSServer", script);
+    }
 }

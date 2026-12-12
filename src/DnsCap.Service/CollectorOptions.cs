@@ -8,6 +8,7 @@ public sealed record CollectorOptions(
 {
     public string? ConfigPath { get; init; }
     public string OutputFormat { get; init; } = "ocsf";
+    public string CaptureSource { get; init; } = OperatingSystem.IsWindows() ? "etw" : "tshark";
     public static CollectorOptions FromEnvironment() => FromValues(Environment.GetEnvironmentVariable);
     public static CollectorOptions FromValues(Func<string, string?> getVariable, bool? isWindows = null)
     {
@@ -38,14 +39,18 @@ public sealed record CollectorOptions(
             quotaText is null ? 100_000_000 : long.Parse(quotaText),
             Get("SENSOR_ID") ?? Environment.MachineName,
             Get("REPLAY_PATH"), Get("CRIBL_URL") ?? file?.Url, Get("CRIBL_TOKEN") ?? file?.Token, Get("AGGREGATION_MODE"))
-            { ConfigPath = configPath, OutputFormat = Get("OUTPUT_FORMAT") ?? file?.OutputFormat ?? "ocsf" };
+            { ConfigPath = configPath, OutputFormat = Get("OUTPUT_FORMAT") ?? file?.OutputFormat ?? "ocsf",
+              CaptureSource = Get("CAPTURE_SOURCE") ?? file?.CaptureSource ?? (windows ? "etw" : "tshark") };
     }
 
     public void Validate()
     {
-        if (string.IsNullOrWhiteSpace(ServerIp) || !System.Net.IPAddress.TryParse(ServerIp, out _))
+        if (CaptureSource is not ("etw" or "tshark"))
+            throw new ArgumentException("DNSCAP_CAPTURE_SOURCE must be 'etw' or 'tshark'");
+        if ((CaptureSource == "tshark" || ReplayPath is not null) &&
+            (string.IsNullOrWhiteSpace(ServerIp) || !System.Net.IPAddress.TryParse(ServerIp, out _)))
             throw new ArgumentException("DNSCAP_SERVER_IP must be a valid IP address");
-        if (string.IsNullOrWhiteSpace(CaptureInterface) && ReplayPath is null)
+        if (CaptureSource == "tshark" && string.IsNullOrWhiteSpace(CaptureInterface) && ReplayPath is null)
             throw new ArgumentException("DNSCAP_INTERFACE must be an explicit capture interface");
         if (QueueMaxBytes <= 0) throw new ArgumentOutOfRangeException(nameof(QueueMaxBytes));
         if (string.IsNullOrWhiteSpace(QueuePath)) throw new ArgumentException("Queue path required");

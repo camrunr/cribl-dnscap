@@ -1,10 +1,11 @@
 # cribl-dnscap
 
-Passive DNS capture collector for Windows and Linux DNS servers. Wraps `tshark` (EK JSON output), normalizes client DNS queries and responses into **OCSF 1.8.0 DNS Activity** (`class_uid: 4003`), buffers events in a local SQLite queue, and ships NDJSON batches over HTTPS to a **Cribl Stream HTTP/S Bulk Source**.
+Passive DNS capture collector for Windows and Linux DNS servers. On Windows it reads the **Microsoft-Windows-DNSServer ETW analytic provider** directly (no packet capture stack); on Linux it wraps `tshark` (EK JSON output). Both paths normalize client DNS queries and responses into **OCSF 1.8.0 DNS Activity** (`class_uid: 4003`), buffer events in a local SQLite queue, and ship NDJSON batches over HTTPS to a **Cribl Stream HTTP/S Bulk Source**.
 
 > **Status: Test / Evaluation Release**
 > - Supports **raw event mode only** (1:1 OCSF 1.8.0 query and response events; windowed aggregation is not yet enabled).
-> - Captures plaintext UDP/TCP DNS on port 53 addressed to a single configured DNS server IP (`DNSCAP_SERVER_IP`); outbound recursive/forwarded queries are excluded, and encrypted DNS (DoH/DoT) is out of scope.
+> - ETW capture (Windows default) observes the client-facing leg of the local DNS Server role (lookup events 256/257/258); recursion legs, zone transfers, and dynamic updates are excluded, and encrypted DNS (DoH/DoT) is out of scope.
+> - tshark capture (Linux default, Windows fallback via `DNSCAP_CAPTURE_SOURCE=tshark`) captures plaintext UDP/TCP DNS on port 53 addressed to a single configured DNS server IP (`DNSCAP_SERVER_IP`); outbound recursive/forwarded queries are excluded.
 > - Windows service capture/delivery has been smoke-tested in an EC2 lab; Linux `systemd` packaging is included for evaluation and should be validated in a non-production lab first.
 
 ---
@@ -12,7 +13,10 @@ Passive DNS capture collector for Windows and Linux DNS servers. Wraps `tshark` 
 ## Architecture
 
 ```text
-NIC (port 53) -> tshark (-T ek) -> DnsNormalizer -> OcsfDnsActivity (1.8.0)
+Windows: DNS Server role -> ETW (Microsoft-Windows-DNSServer, keywords 0x7) -> DnsServerEtwEvents
+Linux:   NIC (port 53)   -> tshark (-T ek) -> DnsNormalizer
+                                                            |
+                                              OcsfDnsActivity (1.8.0) or raw line
                                                             |
                                                             v
 Cribl Stream (/cribl/_bulk) <-- HTTPS NDJSON Sender <-- SQLite EventQueue
@@ -31,9 +35,9 @@ Cribl Stream (/cribl/_bulk) <-- HTTPS NDJSON Sender <-- SQLite EventQueue
 - The certificate presented by the Cribl endpoint must be trusted by the host OS trust store.
 
 ### Windows DNS Server
-- Windows Server 2019/2022/2025 (x64)
-- **Wireshark / TShark** installed (default path: `C:\Program Files\Wireshark\tshark.exe`)
-- **Npcap** installed and running (`Get-Service npcap` -> `Running`). Note: Npcap's free license is interactive (non-OEM); review Npcap licensing before fleet deployment.
+- Windows Server 2019/2022/2025 (x64) with the **DNS Server role** installed
+- Nothing else: the default ETW capture source consumes the `Microsoft-Windows-DNSServer` analytic provider `{EB79061A-A566-4698-9119-3ED2807060E7}` through a real-time trace session (keywords `0x7`: `QUERY_RECEIVED | RESPONSE_SUCCESS | RESPONSE_FAILURE`). You do **not** need to enable the Analytical event log channel — the service starts its own session.
+- Only if you opt into `DNSCAP_CAPTURE_SOURCE=tshark` (e.g., to watch a non-Microsoft resolver on the same host): **Wireshark / TShark** (default path: `C:\Program Files\Wireshark\tshark.exe`) and **Npcap** running (`Get-Service npcap` -> `Running`; Npcap's free license is interactive/non-OEM — review licensing before fleet deployment).
 - No separate .NET runtime is needed when using a **self-contained** publish.
 
 ### Linux DNS Server
@@ -76,17 +80,9 @@ dotnet publish src/DnsCap.Service/DnsCap.Service.csproj \
 
 ## Windows Installation (Windows Service)
 
-Run all commands in an **elevated PowerShell** prompt.
+Run all commands in an **elevated PowerShell** prompt. The default capture source on Windows is **ETW** (`Microsoft-Windows-DNSServer` analytic provider), so no capture interface, server IP, TShark, or Npcap is needed.
 
-### 1. Identify the capture interface GUID
-
-```powershell
-& 'C:\Program Files\Wireshark\tshark.exe' -D
-```
-
-Use the full `\Device\NPF_{...}` GUID for the NIC receiving client DNS queries (not the numeric index, which can change across reboots).
-
-### 2. Create the secret configuration file
+### 1. Create the secret configuration file
 
 Create `C:\ProgramData\DnsCap\collector.conf` (do **not** pass tokens on the command line or store them in Git):
 
@@ -106,23 +102,21 @@ Optionally add `DNSCAP_OUTPUT_FORMAT=raw` to emit each DNS query or response as 
 
 Raw mode offloads OCSF mapping from the resolver: the [`cribl/`](cribl/) directory ships a Cribl Stream pipeline (`dnscap-raw-to-ocsf.json`) that rebuilds the identical OCSF 4003 events in Stream instead.
 
-### 3. Install and start the service
+### 2. Install and start the service
 
 ```powershell
-.\packaging\install-service.ps1 `
-  -PublishDirectory .\publish\win-x64 `
-  -ServerIp 192.0.2.53 `
-  -CaptureInterface '\Device\NPF_{YOUR-ADAPTER-GUID}' `
-  -Start
+.\packaging\install-service.ps1 -PublishDirectory .\publish\win-x64 -Start
 ```
 
 The installer:
-- Validates TShark, Npcap, server IP, and the config file (rejecting symlinks/reparse points).
+- Verifies the DNS Server role is present (ETW mode) and validates the config file (rejecting symlinks/reparse points).
 - Restricts ACLs on `C:\ProgramData\DnsCap` and `collector.conf` to `SYSTEM` and `Administrators`.
-- Installs the `DnsCap` Windows Service (`Automatic` startup, automatic restart recovery on failure).
+- Installs the `DnsCap` Windows Service (`Automatic` startup, automatic restart recovery on failure). The service runs as `LocalSystem`, which has the privileges required to start a real-time ETW session.
 - Only sets `DOTNET_ROOT` if you explicitly pass `-DotnetRoot` (not needed for self-contained builds).
 
-### 4. Verify, inspect queue, upgrade, and uninstall
+To use packet capture instead of ETW, pass `-CaptureSource tshark -ServerIp 192.0.2.53 -CaptureInterface '\Device\NPF_{YOUR-ADAPTER-GUID}'` (find the GUID with `& 'C:\Program Files\Wireshark\tshark.exe' -D`); the installer then also validates TShark and Npcap.
+
+### 3. Verify, inspect queue, upgrade, and uninstall
 
 ```powershell
 # Service status
@@ -137,7 +131,7 @@ Get-EventLog -LogName Application -Source DnsCap -Newest 30
 
 # Upgrade (preserves queued events in C:\ProgramData\DnsCap\events.db)
 Stop-Service DnsCap
-.\packaging\install-service.ps1 -PublishDirectory .\publish\win-x64 -ServerIp 192.0.2.53 -CaptureInterface '\Device\NPF_{YOUR-ADAPTER-GUID}' -Start
+.\packaging\install-service.ps1 -PublishDirectory .\publish\win-x64 -Start
 
 # Uninstall
 Stop-Service DnsCap
@@ -219,8 +213,9 @@ sudo systemctl daemon-reload
 | `DNSCAP_CONFIG_PATH` | `C:\ProgramData\DnsCap\collector.conf` | `/etc/dnscap/collector.conf` | File containing `DNSCAP_CRIBL_URL`, `DNSCAP_CRIBL_TOKEN`, and optionally `DNSCAP_OUTPUT_FORMAT` |
 | `DNSCAP_CRIBL_URL` | *(from config file)* | *(from config file)* | HTTPS Cribl Stream Bulk Source URL (`/cribl/_bulk` appended if path is `/`) |
 | `DNSCAP_CRIBL_TOKEN` | *(from config file)* | *(from config file)* | Bearer token for Cribl Stream Bulk Source |
-| `DNSCAP_SERVER_IP` | *(required)* | *(required)* | Local DNS server listening IP (filters out outbound recursion) |
-| `DNSCAP_INTERFACE` | *(required for live)* | *(required for live)* | Explicit capture interface (`\Device\NPF_{...}` on Windows, NIC name on Linux) |
+| `DNSCAP_CAPTURE_SOURCE` | `etw` | `tshark` | `etw` reads the `Microsoft-Windows-DNSServer` analytic provider (Windows DNS Server role only); `tshark` captures packets on `DNSCAP_INTERFACE` |
+| `DNSCAP_SERVER_IP` | *(required for tshark/replay)* | *(required for tshark/replay)* | Local DNS server listening IP (filters out outbound recursion); unused by ETW, which takes the server IP from each event's `InterfaceIP` |
+| `DNSCAP_INTERFACE` | *(required for live tshark)* | *(required for live tshark)* | Explicit capture interface (`\Device\NPF_{...}` on Windows, NIC name on Linux); for ETW it only labels `capture_interface` (default `Microsoft-Windows-DNSServer`) |
 | `DNSCAP_QUEUE_PATH` | `C:\ProgramData\DnsCap\events.db` | `/var/lib/dnscap/events.db` | SQLite durable queue database path |
 | `DNSCAP_QUEUE_MAX_BYTES` | `100000000` (100 MB) | `100000000` (100 MB) | Max queued JSON payload bytes before dropping new events |
 | `DNSCAP_TSHARK_PATH` | `C:\Program Files\Wireshark\tshark.exe` | `tshark` | Path to `tshark` executable |
@@ -248,6 +243,7 @@ Environment variables take precedence over values in `DNSCAP_CONFIG_PATH`. Never
 ## Troubleshooting & Known Limitations
 
 - **Queue stays non-zero (`queue_count > 0`):** Check logs (`Application` Event Log on Windows or `journalctl -u dnscap.service` on Linux) for HTTP status codes (e.g., `401` token mismatch, `404` wrong path, TLS trust error). Note that any non-200 HTTP response retries the same batch until resolved.
-- **No events captured (`queue_count=0` and nothing in Cribl):** Verify `DNSCAP_SERVER_IP` exactly matches the DNS server IP seen on `DNSCAP_INTERFACE` (including IPv6 format if using IPv6), and confirm `tshark -D` lists the configured interface.
+- **No events captured (`queue_count=0` and nothing in Cribl):** With ETW, confirm the DNS Server service is running and queries come from a *remote* client (events 256-258 fire on the client-facing leg), and check the Application Event Log for ETW session errors. With tshark, verify `DNSCAP_SERVER_IP` exactly matches the DNS server IP seen on `DNSCAP_INTERFACE` (including IPv6 format if using IPv6), and confirm `tshark -D` lists the configured interface.
+- **ETW specifics:** The service owns the real-time session `DnsCap-DnsServer` (visible via `logman query -ets`); a stale session from a crash is taken over on restart. ETW is best-effort by design — under extreme load events can be dropped by the provider, and the agent additionally sheds (with a logged warning) if its in-memory channel of 8,192 events fills. Enabling the provider adds roughly 5% DNS server overhead at ~100k QPS per Microsoft, and none measurable at ≤50k QPS.
 - **Queue disk usage:** `DNSCAP_QUEUE_MAX_BYTES` bounds serialized JSON payload bytes, not total SQLite/WAL file allocation; leave disk headroom alongside `events.db`.
 - **Unsupported in this test release:** Windowed aggregation (`WindowAggregator` is not wired in), gzip request compression, custom CA/insecure TLS flags, poison-event quarantine, and multiple `DNSCAP_SERVER_IP` values.

@@ -51,63 +51,105 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
         var uploader = senderLive is null ? Task.CompletedTask : UploadLoopAsync(queue, senderLive, uploadCts.Token);
         try
         {
-            var backoff = TimeSpan.FromSeconds(1);
-            while (!stoppingToken.IsCancellationRequested)
+            if (options.CaptureSource == "etw")
             {
-                var session = Guid.NewGuid().ToString("N");
-                var startedAt = DateTimeOffset.UtcNow;
-                using var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo(options.TSharkPath)
-                    {
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true
-                    }
-                };
-                foreach (var arg in TSharkCommand.Arguments(options.CaptureInterface)) process.StartInfo.ArgumentList.Add(arg);
-                if (!process.Start()) throw new InvalidOperationException("Could not start TShark");
-                logger.LogInformation("Capture started pid={Pid} interface={Interface}", process.Id, options.CaptureInterface);
-                var stderr = DrainErrorsAsync(process.StandardError, stoppingToken);
-                try
-                {
-                    await CaptureReaderAsync(process.StandardOutput, queue, session, stoppingToken);
-                    await process.WaitForExitAsync(stoppingToken);
-                    logger.LogWarning("TShark exited with code {Code}; restarting", process.ExitCode);
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError("Capture supervisor error ({Type}): {Message}; restarting", ex.GetType().Name, ex.Message);
-                }
-                finally
-                {
-                    try
-                    {
-                        if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    }
-                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-                    try { await process.WaitForExitAsync(CancellationToken.None); }
-                    catch (InvalidOperationException) { }
-                    try { await stderr; }
-                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
-                    catch (IOException) { }
-                }
-                if (DateTimeOffset.UtcNow - startedAt >= TimeSpan.FromSeconds(30))
-                    backoff = TimeSpan.FromSeconds(1);
-                await Task.Delay(backoff, stoppingToken);
-                backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));
+                if (OperatingSystem.IsWindows()) await EtwSupervisorAsync(queue, stoppingToken);
+                else throw new PlatformNotSupportedException("DNSCAP_CAPTURE_SOURCE=etw requires the Windows DNS Server role (Microsoft-Windows-DNSServer provider)");
             }
+            else await TSharkSupervisorAsync(queue, stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         finally
         {
             uploadCts.Cancel();
             try { await uploader; } catch (OperationCanceledException) when (uploadCts.IsCancellationRequested) { }
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private async Task EtwSupervisorAsync(EventQueue queue, CancellationToken stoppingToken)
+    {
+        var captureInterface = string.IsNullOrWhiteSpace(options.CaptureInterface)
+            ? DnsServerEtwEvents.ProviderName : options.CaptureInterface;
+        var backoff = TimeSpan.FromSeconds(1);
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            var session = Guid.NewGuid().ToString("N");
+            var startedAt = DateTimeOffset.UtcNow;
+            logger.LogInformation("ETW capture started session={Session} provider={Provider}", EtwCaptureSource.SessionName, DnsServerEtwEvents.ProviderName);
+            try
+            {
+                await EnqueueEventsAsync(EtwCaptureSource.ReadAsync(options.SensorId, session, captureInterface,
+                    diagnostic => logger.LogWarning("ETW: {Diagnostic}", diagnostic), stoppingToken), queue, stoppingToken);
+                logger.LogWarning("ETW trace session ended; restarting");
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError("Capture supervisor error ({Type}): {Message}; restarting", ex.GetType().Name, ex.Message);
+            }
+            if (DateTimeOffset.UtcNow - startedAt >= TimeSpan.FromSeconds(30))
+                backoff = TimeSpan.FromSeconds(1);
+            await Task.Delay(backoff, stoppingToken);
+            backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));
+        }
+    }
+
+    private async Task TSharkSupervisorAsync(EventQueue queue, CancellationToken stoppingToken)
+    {
+        var backoff = TimeSpan.FromSeconds(1);
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            var session = Guid.NewGuid().ToString("N");
+            var startedAt = DateTimeOffset.UtcNow;
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo(options.TSharkPath)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }
+            };
+            foreach (var arg in TSharkCommand.Arguments(options.CaptureInterface)) process.StartInfo.ArgumentList.Add(arg);
+            if (!process.Start()) throw new InvalidOperationException("Could not start TShark");
+            logger.LogInformation("Capture started pid={Pid} interface={Interface}", process.Id, options.CaptureInterface);
+            var stderr = DrainErrorsAsync(process.StandardError, stoppingToken);
+            try
+            {
+                await CaptureReaderAsync(process.StandardOutput, queue, session, stoppingToken);
+                await process.WaitForExitAsync(stoppingToken);
+                logger.LogWarning("TShark exited with code {Code}; restarting", process.ExitCode);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError("Capture supervisor error ({Type}): {Message}; restarting", ex.GetType().Name, ex.Message);
+            }
+            finally
+            {
+                try
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                try { await process.WaitForExitAsync(CancellationToken.None); }
+                catch (InvalidOperationException) { }
+                try { await stderr; }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+                catch (IOException) { }
+            }
+            if (DateTimeOffset.UtcNow - startedAt >= TimeSpan.FromSeconds(30))
+                backoff = TimeSpan.FromSeconds(1);
+            await Task.Delay(backoff, stoppingToken);
+            backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));
         }
     }
 
@@ -144,10 +186,13 @@ public sealed class Worker(CollectorOptions options, ILogger<Worker> logger, Htt
         }
     }
 
-    private async Task CaptureReaderAsync(TextReader reader, EventQueue queue, string session, CancellationToken token)
+    private Task CaptureReaderAsync(TextReader reader, EventQueue queue, string session, CancellationToken token) =>
+        EnqueueEventsAsync(EkStreamReader.ReadAsync(reader, options.SensorId, session,
+            options.CaptureInterface, options.ServerIp, token), queue, token);
+
+    private async Task EnqueueEventsAsync(IAsyncEnumerable<DnsEvent> events, EventQueue queue, CancellationToken token)
     {
-        await foreach (var evt in EkStreamReader.ReadAsync(reader, options.SensorId, session,
-                           options.CaptureInterface, options.ServerIp, token))
+        await foreach (var evt in events)
         {
             string payload;
             try

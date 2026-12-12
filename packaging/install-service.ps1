@@ -1,8 +1,9 @@
 #Requires -RunAsAdministrator
 param(
     [Parameter(Mandatory=$true)][string]$PublishDirectory,
-    [Parameter(Mandatory=$true)][string]$ServerIp,
-    [Parameter(Mandatory=$true)][string]$CaptureInterface,
+    [ValidateSet('etw', 'tshark')][string]$CaptureSource = 'etw',
+    [string]$ServerIp = '',
+    [string]$CaptureInterface = '',
     [string]$InstallDirectory = 'C:\Program Files\DnsCap',
     [string]$DataDirectory = 'C:\ProgramData\DnsCap',
     [string]$ConfigPath = 'C:\ProgramData\DnsCap\collector.conf',
@@ -12,12 +13,20 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$parsedIp = $null
-if (-not [System.Net.IPAddress]::TryParse($ServerIp, [ref]$parsedIp)) {
-    throw "ServerIp '$ServerIp' is not a valid IP address"
+if ($CaptureSource -eq 'tshark') {
+    $parsedIp = $null
+    if (-not [System.Net.IPAddress]::TryParse($ServerIp, [ref]$parsedIp)) {
+        throw "ServerIp '$ServerIp' is not a valid IP address (required for -CaptureSource tshark)"
+    }
+    if ([string]::IsNullOrWhiteSpace($CaptureInterface)) {
+        throw 'CaptureInterface is required for -CaptureSource tshark (use a \Device\NPF_{...} GUID from tshark -D)'
+    }
 }
-if ([string]::IsNullOrWhiteSpace($CaptureInterface)) {
-    throw 'CaptureInterface is required (use a \Device\NPF_{...} GUID from tshark -D)'
+else {
+    # ETW reads the Microsoft-Windows-DNSServer analytic provider directly; no Npcap, TShark, or interface GUID needed.
+    if (-not (Get-Service DNS -ErrorAction SilentlyContinue)) {
+        throw 'DNS Server service not found; -CaptureSource etw requires the Windows DNS Server role'
+    }
 }
 if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
     throw "Config file missing: $ConfigPath (create it with DNSCAP_CRIBL_URL and DNSCAP_CRIBL_TOKEN first)"
@@ -29,11 +38,13 @@ if (($configItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 
 if (-not (Test-Path -LiteralPath (Join-Path $PublishDirectory 'DnsCap.Service.exe') -PathType Leaf)) {
     throw "Publish output missing DnsCap.Service.exe in $PublishDirectory"
 }
-if (-not (Test-Path -LiteralPath $TSharkPath -PathType Leaf)) {
-    throw "TShark missing at $TSharkPath (install Wireshark/TShark first)"
-}
-if ((Get-Service npcap -ErrorAction Stop).Status -ne 'Running') {
-    throw 'Npcap service is not running'
+if ($CaptureSource -eq 'tshark') {
+    if (-not (Test-Path -LiteralPath $TSharkPath -PathType Leaf)) {
+        throw "TShark missing at $TSharkPath (install Wireshark/TShark first)"
+    }
+    if ((Get-Service npcap -ErrorAction Stop).Status -ne 'Running') {
+        throw 'Npcap service is not running'
+    }
 }
 if (-not [string]::IsNullOrWhiteSpace($DotnetRoot) -and -not (Test-Path -LiteralPath (Join-Path $DotnetRoot 'dotnet.exe') -PathType Leaf)) {
     throw "DotnetRoot '$DotnetRoot' does not contain dotnet.exe"
@@ -57,12 +68,15 @@ Copy-Item -LiteralPath $publishedFiles.FullName -Destination $InstallDirectory -
 
 $exe = Join-Path $InstallDirectory 'DnsCap.Service.exe'
 $envSettings = @{
-    DNSCAP_CONFIG_PATH     = $ConfigPath
-    DNSCAP_SERVER_IP       = $ServerIp
-    DNSCAP_INTERFACE       = $CaptureInterface
-    DNSCAP_QUEUE_PATH      = (Join-Path $DataDirectory 'events.db')
-    DNSCAP_TSHARK_PATH     = $TSharkPath
+    DNSCAP_CONFIG_PATH      = $ConfigPath
+    DNSCAP_CAPTURE_SOURCE   = $CaptureSource
+    DNSCAP_QUEUE_PATH       = (Join-Path $DataDirectory 'events.db')
     DNSCAP_AGGREGATION_MODE = 'raw'
+}
+if ($CaptureSource -eq 'tshark') {
+    $envSettings['DNSCAP_SERVER_IP'] = $ServerIp
+    $envSettings['DNSCAP_INTERFACE'] = $CaptureInterface
+    $envSettings['DNSCAP_TSHARK_PATH'] = $TSharkPath
 }
 if (-not [string]::IsNullOrWhiteSpace($DotnetRoot)) {
     $envSettings['DOTNET_ROOT'] = $DotnetRoot
